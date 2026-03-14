@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GeoClone: Glassmorphism Edition</title>
+    <style>
+        :root {
+            --glass-bg: rgba(255, 255, 255, 0.1);
+            --glass-border: rgba(255, 255, 255, 0.2);
+            --accent: #2ecc71;
+            --accent-hover: #27ae60;
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+            background: #1e1e1e; /* Fallback пока грузится панорама */
+        }
+
+        /* Контейнеры карт */
+        #street-view {
+            position: absolute;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            z-index: 1;
+        }
+
+        #map-wrapper {
+            position: absolute;
+            bottom: 20px; right: 20px;
+            width: 320px; height: 240px;
+            border-radius: 20px;
+            overflow: hidden;
+            z-index: 10;
+            transition: transform 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            border: 2px solid var(--glass-border);
+        }
+
+        #map-wrapper:hover, #map-wrapper:focus-within {
+            transform: scale(1.6) translate(-15%, -15%);
+        }
+
+        #minimap {
+            width: 100%; height: 100%;
+        }
+
+        /* Glassmorphism UI */
+        .glass-panel {
+            position: absolute;
+            top: 20px; left: 20px;
+            width: 340px;
+            background: var(--glass-bg);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid var(--glass-border);
+            border-radius: 20px;
+            padding: 20px;
+            color: #fff;
+            z-index: 10;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+
+        h2, h3 { margin: 0; font-weight: 600; text-shadow: 1px 1px 2px rgba(0,0,0,0.5); }
+        
+        /* SVG Аватар */
+        .avatar-container {
+            display: flex;
+            justify-content: center;
+            background: rgba(0, 0, 0, 0.2);
+            border-radius: 15px;
+            padding: 15px;
+        }
+
+        /* Статистика и кнопки */
+        .stats-bar {
+            display: flex;
+            justify-content: space-between;
+            font-size: 1.1rem;
+            font-weight: bold;
+            background: rgba(0, 0, 0, 0.3);
+            padding: 10px 15px;
+            border-radius: 10px;
+        }
+
+        .btn {
+            background: rgba(255, 255, 255, 0.15);
+            border: 1px solid var(--glass-border);
+            color: white;
+            padding: 8px 12px;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.2s;
+            font-weight: bold;
+        }
+        
+        .btn:hover { background: rgba(255, 255, 255, 0.3); }
+        
+        .btn-guess {
+            background: var(--accent);
+            border: none;
+            padding: 15px;
+            font-size: 1.2rem;
+            margin-top: 10px;
+        }
+        
+        .btn-guess:hover { background: var(--accent-hover); transform: translateY(-2px); }
+
+        /* Магазин */
+        .store-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: rgba(0, 0, 0, 0.2);
+            padding: 10px;
+            border-radius: 10px;
+            margin-bottom: 8px;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="street-view"></div>
+
+    <div id="map-wrapper">
+        <div id="minimap"></div>
+    </div>
+
+    <div class="glass-panel">
+        <h2>Твой Профиль</h2>
+        
+        <div class="avatar-container">
+            <svg id="svg-avatar" width="120" height="120" viewBox="0 0 100 100">
+                <circle id="avatar-skin" cx="50" cy="50" r="40" fill="#f1c40f" transition="fill 0.3s"/>
+                <circle cx="35" cy="40" r="5" fill="#2c3e50"/>
+                <circle cx="65" cy="40" r="5" fill="#2c3e50"/>
+                <path d="M 30 60 Q 50 80 70 60" stroke="#2c3e50" stroke-width="4" stroke-linecap="round" fill="transparent"/>
+                <path id="avatar-hat" d="M 10 30 L 90 30 L 70 5 Z" fill="none" opacity="0" transition="opacity 0.3s"/>
+                <rect id="avatar-glasses" x="20" y="32" width="60" height="15" rx="5" fill="none" opacity="0"/>
+            </svg>
+        </div>
+
+        <div class="stats-bar">
+            <div>🏆 <span id="ui-score">0</span></div>
+            <div>🪙 <span id="ui-coins">0</span></div>
+        </div>
+
+        <h3>Магазин шмота</h3>
+        <div id="store-container">
+            </div>
+
+        <button class="btn btn-guess" onclick="submitGuess()">Сделать предположение</button>
+    </div>
+
+    <script>
+        // --- 1. Система Сохранений и Профиля (localStorage) ---
+        const DEFAULT_PROFILE = { score: 0, coins: 500, inventory: [], equipped: { skin: '#f1c40f', item: null } };
+        
+        function getProfile() {
+            return JSON.parse(localStorage.getItem('geoclone_profile')) || DEFAULT_PROFILE;
+        }
+        function saveProfile(profile) {
+            localStorage.setItem('geoclone_profile', JSON.stringify(profile));
+        }
+
+        // --- 2. Логика Магазина и Кастомизации ---
+        const STORE_ITEMS = [
+            { id: 'skin_alien', name: 'Кожа Пришельца', price: 100, type: 'skin', value: '#2ecc71' },
+            { id: 'skin_demon', name: 'Кожа Демона', price: 200, type: 'skin', value: '#e74c3c' },
+            { id: 'item_hat', name: 'Красная Шапка', price: 150, type: 'item', value: 'hat' },
+            { id: 'item_glasses', name: 'Крутые Очки', price: 300, type: 'item', value: 'glasses' }
+        ];
+
+        function renderUI() {
+            const profile = getProfile();
+            document.getElementById('ui-score').innerText = profile.score;
+            document.getElementById('ui-coins').innerText = profile.coins;
+
+            // Обновление SVG
+            document.getElementById('avatar-skin').setAttribute('fill', profile.equipped.skin);
+            document.getElementById('avatar-hat').style.opacity = profile.equipped.item === 'hat' ? '1' : '0';
+            document.getElementById('avatar-hat').setAttribute('fill', profile.equipped.item === 'hat' ? '#e74c3c' : 'none');
+            document.getElementById('avatar-glasses').style.opacity = profile.equipped.item === 'glasses' ? '1' : '0';
+            document.getElementById('avatar-glasses').setAttribute('fill', profile.equipped.item === 'glasses' ? '#2c3e50' : 'none');
+
+            // Рендер магазина
+            const storeDiv = document.getElementById('store-container');
+            storeDiv.innerHTML = '';
+            
+            STORE_ITEMS.forEach(item => {
+                const isOwned = profile.inventory.includes(item.id);
+                const isEquipped = profile.equipped[item.type] === item.value;
+                let btnText = isEquipped ? 'Надето' : (isOwned ? 'Надеть' : `${item.price} 🪙`);
+                
+                storeDiv.innerHTML += `
+                    <div class="store-item">
+                        <span>${item.name}</span>
+                        <button class="btn" onclick="handleItemClick('${item.id}')" ${isEquipped ? 'disabled style="opacity:0.5"' : ''}>
+                            ${btnText}
+                        </button>
+                    </div>
+                `;
+            });
+        }
+
+        function handleItemClick(itemId) {
+            let profile = getProfile();
+            const itemDef = STORE_ITEMS.find(i => i.id === itemId);
+
+            if (profile.inventory.includes(itemId)) {
+                // Экипировать
+                profile.equipped[itemDef.type] = itemDef.value;
+            } else {
+                // Купить
+                if (profile.coins >= itemDef.price) {
+                    profile.coins -= itemDef.price;
+                    profile.inventory.push(itemId);
+                    profile.equipped[itemDef.type] = itemDef.value;
+                } else {
+                    alert("Недостаточно монет! Играй, чтобы заработать больше.");
+                    return;
+                }
+            }
+            saveProfile(profile);
+            renderUI();
+        }
+
+        // --- 3. Игровая Механика и Maps API ---
+        let map, panorama, guessMarker, targetLocation;
+
+        // Координаты для примера (Париж, возле Эйфелевой башни)
+        const START_LOCATIONS = [
+            { lat: 48.858370, lng: 2.294481 }, // Париж
+            { lat: 40.758896, lng: -73.985130 }, // Нью-Йорк
+            { lat: 35.659591, lng: 139.700546 } // Токио
+        ];
+
+        function initMap() {
+            // Выбираем случайную локацию для старта
+            targetLocation = START_LOCATIONS[Math.floor(Math.random() * START_LOCATIONS.length)];
+
+            panorama = new google.maps.StreetViewPanorama(
+                document.getElementById('street-view'), {
+                position: targetLocation,
+                pov: { heading: 165, pitch: 0 },
+                zoom: 1,
+                disableDefaultUI: true,
+                showRoadLabels: false
+            });
+
+            map = new google.maps.Map(document.getElementById('minimap'), {
+                center: { lat: 20, lng: 0 },
+                zoom: 1,
+                disableDefaultUI: true,
+                draggableCursor: 'crosshair',
+                backgroundColor: '#1e1e1e'
+            });
+
+            // Установка маркера кликом по миникарте
+            map.addListener('click', (e) => {
+                if (!guessMarker) {
+                    guessMarker = new google.maps.Marker({
+                        map: map,
+                        animation: google.maps.Animation.DROP
+                    });
+                }
+                guessMarker.setPosition(e.latLng);
+            });
+
+            renderUI();
+        }
+
+        // Формула гаверсинуса (Haversine) для расчета дистанции (в километрах)
+        function calculateHaversine(lat1, lon1, lat2, lon2) {
+            const R = 6371;
+            const dLat = (lat2 - lat1) * Math.PI / 180;
+            const dLon = (lon2 - lon1) * Math.PI / 180;
+            const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+                      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                      Math.sin(dLon/2) * Math.sin(dLon/2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+            return R * c;
+        }
+
+        function submitGuess() {
+            if (!guessMarker) {
+                alert("Сначала поставь маркер на миникарте, чтобы сделать предположение!");
+                return;
+            }
+
+            const guessLat = guessMarker.getPosition().lat();
+            const guessLng = guessMarker.getPosition().lng();
+            
+            const distance = calculateHaversine(targetLocation.lat, targetLocation.lng, guessLat, guessLng);
+            
+            // Расчет очков: Максимум 5000, экспоненциальное падение в зависимости от дистанции
+            const maxScore = 5000;
+            const decayFactor = 2000; // Настройка строгости падения очков
+            const earnedPoints = Math.max(0, Math.floor(maxScore * Math.exp(-distance / decayFactor)));
+            
+            // 1 монета за каждые 10 очков
+            const earnedCoins = Math.floor(earnedPoints / 10);
+
+            // Показываем результат и правильную локацию
+            new google.maps.Marker({
+                position: targetLocation,
+                map: map,
+                icon: 'http://maps.google.com/mapfiles/ms/icons/green-dot.png'
+            });
+            
+            let bounds = new google.maps.LatLngBounds();
+            bounds.extend(guessMarker.getPosition());
+            bounds.extend(targetLocation);
+            map.fitBounds(bounds);
+
+            alert(`Твоя ошибка: ${distance.toFixed(1)} км.\nЗаработано очков: ${earnedPoints}\nПолучено монет: ${earnedCoins}`);
+
+            // Сохранение прогресса
+            let profile = getProfile();
+            profile.score += earnedPoints;
+            profile.coins += earnedCoins;
+            saveProfile(profile);
+            renderUI();
+
+            // Перезагрузка для следующего раунда после небольшой паузы (в реальном проекте тут должен быть UI экрана итогов)
+            setTimeout(() => {
+                location.reload();
+            }, 5000);
+        }
+    </script>
+    
+    <script src="https://maps.googleapis.com/maps/api/js?key=YOUR_API_KEY&callback=initMap" async defer></script>
+</body>
+</html>
